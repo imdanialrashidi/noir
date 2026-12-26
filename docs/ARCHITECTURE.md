@@ -1,0 +1,11 @@
+# Architecture
+
+The Cargo package builds one Linux executable. main.rs parses clap commands. gui.rs owns eframe state, native dialogs, texture handles and a 200-edit history. settings.rs embeds presets/library.json and validates recipes. analysis.rs estimates scene statistics and resolves an Edit. engine.rs renders with Rayon. io.rs owns decoding, Little CMS conversion, atomic file creation and encoding. output.rs owns transforms, sizing, comparison sheets and the export path used by both interfaces.
+
+The editor loads a source on a worker, samples statistics, then retains a 1280 px preview and a 96 px thumbnail base. Rendering waits for 42 ms of inactivity. One preview or thumbnail job runs at a time. Generation checks discard stale results. An in-flight job still runs to completion. A full-resolution inspection or export reopens the source. Export has a separate worker and processes one file at a time. Preview caches live in memory only. There are no persistent image caches or background services.
+
+Configuration lives in $XDG_CONFIG_HOME/noir or ~/.config/noir. Installed JSON files live under presets and favorites in favorites.json. Sessions are user-selected files containing an array of edit and output objects. Session images are never embedded. Undo covers edits, excluding export options and navigation.
+
+gui/project.rs stores per-path edits and Studio state in project.json, replacing it atomically after 600 ms of inactivity and flushing pending changes on exit. gui/strip.rs loads visible filmstrip thumbnails on a separate worker, one at a time. gui/guide.rs provides Persian preset hints, shaped with arabic_reshaper and rendered with Vazirmatn. gui/studio.rs maps the five formats to output profiles. faces.rs runs the embedded [PICO facefinder](https://github.com/nenadmarkus/pico/tree/7d550c7/rnt/cascades) on a reduced, cropped preview. Face rectangles are cached in memory until the crop or image changes. Model and font licenses are in assets/.
+
+To extend the pipeline add validated keys to GROUPS and bounds, implement the math in engine.rs, and add tests for zero, extremes and interactions. New built-ins go in the embedded JSON list. New export profiles must be wired into PROFILES and Output::profile.

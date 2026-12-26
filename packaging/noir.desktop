@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=NOIR
+GenericName=Photo Editor
+GenericName[fa]=ویرایشگر عکس
+Comment=Develop photographs with cinematic color presets
+Comment[fa]=ویرایش عکس با فیلترهای رنگی سینمایی
+Keywords=photo;image;editor;filter;Instagram;
+Keywords[fa]=عکس;تصویر;ویرایش;فیلتر;اینستاگرام;
+Exec=noir gui -- %F
+Icon=noir
+StartupWMClass=noir
+X-NOIR-Managed=true
+Terminal=false
+Categories=Graphics;Photography;
+MimeType=image/jpeg;image/png;image/webp;image/tiff;
