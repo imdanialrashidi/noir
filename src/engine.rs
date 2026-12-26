@@ -90,7 +90,34 @@ fn gamut(c: [f32; 3]) -> [f32; 3] {
     }
     c.map(|a| unit(center + (a - y) * scale))
 }
-pub fn render(mut p: Photo, e: &Edit) -> Photo {
+// Soft portrait regions follow detected faces. With no face, favor the center.
+fn subject(faces: &[crate::faces::Face], x: f32, y: f32) -> f32 {
+    let ellipse = |cx: f32, cy: f32, rx: f32, ry: f32| {
+        let d = ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2);
+        smooth((1. - d) * 1.65)
+    };
+    if faces.is_empty() {
+        return ellipse(0.5, 0.5, 0.46, 0.62);
+    }
+    faces
+        .iter()
+        .map(|f| {
+            let cx = (f.min[0] + f.max[0]) * 0.5;
+            let cy = (f.min[1] + f.max[1]) * 0.5;
+            let w = (f.max[0] - f.min[0]).max(0.01);
+            let h = (f.max[1] - f.min[1]).max(0.01);
+            ellipse(cx, cy, w, h * 1.25).max(ellipse(cx, cy + h * 1.65, w * 1.65, h * 1.8))
+        })
+        .fold(0., f32::max)
+}
+
+pub fn render(p: Photo, e: &Edit) -> Photo {
+    let window = [0, 0, p.width(), p.height()];
+    render_window(p, e, window)
+}
+
+// Keep original coordinates and neighborhoods for grain, vignette and local detail.
+pub fn render_window(mut p: Photo, e: &Edit, [left, top, rw, rh]: [u32; 4]) -> Photo {
     let v = e.values();
     if v.values().all(|x| *x == 0.) {
         return p;
@@ -130,7 +157,15 @@ pub fn render(mut p: Photo, e: &Edit) -> Photo {
     let size = get("size");
     let roughness = get("roughness");
     let protect = get("skin");
-    let amount = get("grain");
+    let film = get("film");
+    let amount = get("grain") + film * 0.16;
+    let pop = get("subject_pop");
+    let skin_tone = get("cinematic_skin");
+    let hdr = get("adaptive_hdr");
+    let depth = get("depth_blur");
+    let smart = get("smart_sharpen");
+    let subjects = (pop + depth > 0.).then(|| crate::faces::detect(&p));
+    let sharpen_only = sharpen > 0. && v.iter().all(|(k, x)| k == "sharpen" || *x == 0.);
     let curves = ["master", "red", "green", "blue"]
         .map(|k| ["low", "mid", "high"].map(|s| get(&format!("{k}_{s}"))));
     let mix = [
@@ -150,9 +185,13 @@ pub fn render(mut p: Photo, e: &Edit) -> Photo {
     let width = w as usize;
     let scale = (w.max(h) as f32 / 3200.).clamp(0.15, 3.);
     let radius = (scale * 1.3).round().max(1.) as usize;
-    let local = texture != 0. || sharpen + luma + chroma + dark_noise > 0.;
+    let local = texture != 0. || sharpen + smart + luma + chroma + dark_noise > 0.;
     let src = local.then(|| p.clone());
-    let soft = (clarity != 0. || bloom + halation > 0.).then(|| crate::io::small(&p, 180));
+    let soft = (clarity != 0. || bloom + halation + hdr > 0.).then(|| crate::io::small(&p, 180));
+    let background = (depth > 0.).then(|| {
+        let coarse = crate::io::small(&p, 160);
+        image::imageops::blur(&coarse, 0.6 + depth * 2.6)
+    });
     let seed = e.seed;
     p.as_mut()
         .par_chunks_exact_mut(4)
@@ -160,10 +199,24 @@ pub fn render(mut p: Photo, e: &Edit) -> Photo {
         .for_each(|(i, q)| {
             let x = i % width;
             let y = i / width;
+            if x < left as usize
+                || x >= (left + rw) as usize
+                || y < top as usize
+                || y >= (top + rh) as usize
+            {
+                return;
+            }
             let mut c = [q[0], q[1], q[2]];
             let orig = lum(c);
             let [hue, sat, l] = hsl(c);
-            let guard = protect * skin(hue, sat, l);
+            let warm = skin(hue, sat, l);
+            let guard = (protect + (1. - protect) * skin_tone * 0.8) * warm;
+            let dx = (x as f32 + 0.5) / w as f32 - 0.5;
+            let dy = (y as f32 + 0.5) / h as f32 - 0.5;
+            let focus = subjects
+                .as_ref()
+                .map_or(0., |f| subject(f, dx + 0.5, dy + 0.5));
+            let blur = depth * (1. - focus);
             let mut fine = 0.;
             if let Some(buf) = &src {
                 let mut sum = [0.; 3];
@@ -190,12 +243,24 @@ pub fn render(mut p: Photo, e: &Edit) -> Photo {
                         * ((sharpen * 2. + texture) * mask - texture.min(0.) * (mask - 1.))
                         - d * unit(luma + dark_noise * (1. - orig).powi(3))
                             * (1. - mask * (0.6 + 0.4 * detail));
+                    if smart > 0. {
+                        let edge_mask = mask * (1. - smooth((d.abs() - 0.055) * 14.));
+                        fine += smart * edge_mask * d.clamp(-0.035, 0.035) * (1. - 0.8 * warm);
+                    }
                     for j in 0..3 {
                         c[j] += chroma * (avg[j] - c[j] + d);
                     }
                 }
             }
+            if sharpen_only {
+                let bounded = c.map(unit);
+                let base = lum(bounded);
+                let target = base + fine * smooth((1. - base) * 6.);
+                q[..3].copy_from_slice(&gamut(bounded.map(|a| target + (a - base))));
+                return;
+            }
             let mut glow = 0.;
+            let mut local_tone = 0.;
             if let Some(buf) = &soft {
                 let a = image::imageops::interpolate_bilinear(
                     buf,
@@ -206,11 +271,21 @@ pub fn render(mut p: Photo, e: &Edit) -> Photo {
                 )
                 .unwrap_or(image::Rgba([orig; 4]));
                 let avg = lum([a[0], a[1], a[2]]);
+                local_tone = hdr * ((0.5 - avg) * 1.25 + (orig - avg).clamp(-0.1, 0.1) * 0.9);
                 fine += clarity * (orig - avg).clamp(-0.1, 0.1) * 0.7;
                 glow = smooth((avg - 0.58) * 2.5) * (1. - orig) * 0.32;
             }
-            let dx = (x as f32 + 0.5) / w as f32 - 0.5;
-            let dy = (y as f32 + 0.5) / h as f32 - 0.5;
+            if let Some(bg) = &background {
+                let bx = ((dx + 0.5) * bg.width() as f32 - 0.5).clamp(0., (bg.width() - 1) as f32);
+                let by =
+                    ((dy + 0.5) * bg.height() as f32 - 0.5).clamp(0., (bg.height() - 1) as f32);
+                if let Some(sample) = image::imageops::interpolate_bilinear(bg, bx, by) {
+                    for j in 0..3 {
+                        c[j] += (sample[j] - c[j]) * blur * sample[3];
+                    }
+                    fine *= 1. - blur;
+                }
+            }
             let gain = ev * (1. + vignette * 0.85 * smooth((dx * dx + dy * dy) * (2.1 - feather)));
             for j in 0..3 {
                 let a = linear(unit(c[j])) * gain * (1. + (wb[j] - 1.) * (1. - guard * 0.55));
@@ -233,6 +308,11 @@ pub fn render(mut p: Photo, e: &Edit) -> Photo {
                     + highlights * m.powi(3)
                     + whites * m.powi(6)
                     + blacks * (1. - m).powi(6));
+            target += bell
+                * (local_tone
+                    + pop * ((focus - 0.5) * 0.76 + (m - 0.5) * (focus - 0.4) * 0.7)
+                    + skin_tone * warm * 0.17
+                    + film * (m - 0.5) * 0.45);
             if gamma != 0. {
                 target = unit(target).powf((-gamma).exp2())
             }
@@ -261,6 +341,15 @@ pub fn render(mut p: Photo, e: &Edit) -> Photo {
                     * (0.28 + 2.88 * bell);
                 for j in 0..3 {
                     c[j] += color[j] * mask
+                }
+            }
+            if skin_tone > 0. || film > 0. {
+                for j in 0..3 {
+                    c[j] += skin_tone * warm * bell * ([0.08, 0.025, -0.05][j] - (c[j] - m) * 0.32);
+                    // Warm shoulder and cool toe with a lifted black floor.
+                    c[j] += film
+                        * ((1. - m).powi(3) * [0.025, 0.034, 0.055][j]
+                            - m.powi(3) * [0.012, 0.025, 0.057][j]);
                 }
             }
             let cell = ((1.7 + size * 1.5) * scale).round().max(1.) as u32;

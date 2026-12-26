@@ -4,6 +4,7 @@ mod faces;
 mod gui;
 mod io;
 mod output;
+mod resample;
 mod settings;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};

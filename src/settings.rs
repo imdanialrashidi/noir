@@ -7,6 +7,10 @@ pub const GROUPS: &[(&str, &str)] = &[
         "Light",
         "exposure contrast brightness highlights shadows whites blacks gamma black_point white_point",
     ),
+    (
+        "Portrait and film",
+        "subject_pop cinematic_skin adaptive_hdr depth_blur smart_sharpen film",
+    ),
     ("Color", "temperature tint saturation vibrance"),
     (
         "Tone curve",
@@ -33,7 +37,8 @@ pub fn bounds(k: &str) -> std::ops::RangeInclusive<f32> {
         "exposure" => -4.0..=4.0,
         k if k.ends_with("_angle") => 0.0..=360.0,
         "grain" | "mono" | "skin" | "luma" | "chroma" | "dark_noise" | "fade" | "bloom"
-        | "halation" | "sharpen" => 0.0..=100.0,
+        | "halation" | "sharpen" | "subject_pop" | "cinematic_skin" | "adaptive_hdr"
+        | "depth_blur" | "smart_sharpen" | "film" => 0.0..=100.0,
         _ => -100.0..=100.0,
     }
 }

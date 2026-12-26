@@ -61,6 +61,9 @@ struct App {
     crop: bool,
     columns: u32,
     generation: u64,
+    preview_generation: Option<u64>,
+    pending_export: Option<ExportMode>,
+    compression: bool,
     requested: Option<Instant>,
     busy: bool,
     loading: bool,
@@ -71,6 +74,13 @@ struct App {
     batch: bool,
     errors: Vec<String>,
     checked: BTreeSet<usize>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExportMode {
+    Single,
+    Batch,
+    Sheet,
+    Pair,
 }
 enum Event {
     Loaded(u64, Result<Loaded>),
@@ -87,6 +97,16 @@ pub fn run(lib: Vec<Preset>, files: Vec<PathBuf>) -> Result<()> {
     eframe::run_native(
         "NOIR",
         eframe::NativeOptions {
+            // winit 0.30 delivers file drops on X11, including XWayland.
+            #[cfg(target_os = "linux")]
+            event_loop_builder: Some(Box::new(|builder| {
+                use winit::platform::x11::EventLoopBuilderExtX11;
+                if std::env::var_os("DISPLAY").is_some_and(|s| !s.is_empty())
+                    && std::env::var_os("NOIR_NATIVE_WAYLAND").is_none()
+                {
+                    builder.with_x11();
+                }
+            })),
             viewport: ViewportBuilder::default()
                 .with_app_id("noir")
                 .with_icon(eframe::icon_data::from_png_bytes(include_bytes!(
@@ -201,6 +221,7 @@ impl App {
             return;
         }
         self.inspect = false;
+        self.pending_export = None;
         self.index = index;
         self.generation += 1;
         let id = self.generation;
@@ -269,8 +290,12 @@ impl App {
                 Event::Failed(id, msg) => {
                     self.busy = false;
                     if id == self.generation {
+                        self.pending_export = None;
                         self.status = msg;
-                        self.inspect = false;
+                        if self.inspect {
+                            self.inspect = false;
+                            self.invalidate();
+                        }
                         self.zoom = 0.;
                     }
                 }
@@ -281,6 +306,7 @@ impl App {
                 Event::Preview(id, a, b, faces) => {
                     self.busy = false;
                     if self.generation == id {
+                        self.preview_generation = Some(id);
                         self.before = Some(a);
                         self.after = Some(b);
                         if let Some(faces) = faces {
@@ -325,6 +351,7 @@ impl App {
             let edit = self.stats.resolve(&self.edit).0;
             let detect = self.face_crop.as_ref() != Some(&edit.crop);
             let clip = self.clip;
+            let compression = self.compression;
             let inspect = self.inspect;
             let path = self.files[self.index].clone();
             let limit = ctx.input(|i| i.max_texture_side) as u32;
@@ -343,6 +370,12 @@ impl App {
                     return Event::Failed(id, format!("Crop below {limit} px for 100% inspection"));
                 }
                 let mut b = engine::render(a.clone(), &edit);
+                if compression {
+                    b = match io::compression_preview(b) {
+                        Ok(sim) => sim,
+                        Err(err) => return Event::Failed(id, err.to_string()),
+                    };
+                }
                 if clip {
                     for q in b.pixels_mut() {
                         if q.0[..3].iter().any(|a| *a > 0.998) {
@@ -371,35 +404,48 @@ impl App {
             })
         }
     }
-    fn export(&mut self, ctx: &Context, mode: u8) -> Result<()> {
-        if self.exporting || self.photo.is_none() {
-            return Ok(());
+    fn export_ready(&self) -> bool {
+        !self.exporting
+            && !self.loading
+            && self.photo.is_some()
+            && self.preview_generation == Some(self.generation)
+            && self.face_crop.as_ref() == Some(&self.edit.crop)
+    }
+    // Collect requests during the UI pass. Sliders and text fields later in
+    // this same pass must commit before we snapshot any recipe.
+    fn request_export(&mut self, mode: ExportMode) {
+        if !self.exporting && self.photo.is_some() {
+            self.pending_export = Some(mode);
         }
+    }
+
+    fn start_export(&mut self, ctx: &Context, mode: ExportMode) -> Result<()> {
         let input = self.files[self.index].clone();
         let e = self.edit.clone();
         let pair = self.studio.pair(self.preview_dims(), &self.faces);
-        let o = if self.in_studio && mode == 0 {
-            if self.face_crop.as_ref() != Some(&self.edit.crop) {
-                return Ok(());
-            }
+        let o = if self.in_studio && mode == ExportMode::Single {
             self.studio.current(self.preview_dims(), &self.faces)
         } else {
             self.output.clone()
         };
-        o.validate()?;
+        let studio = self.in_studio;
+        if mode == ExportMode::Single {
+            o.validate()?;
+        }
         let columns = self.columns;
-        let styles = builtins()?;
-        let files = self
-            .files
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| self.checked.contains(i))
-            .map(|(_, p)| p.clone())
-            .collect::<Vec<_>>();
+        let files = if mode == ExportMode::Batch {
+            self.selected_recipes()
+        } else {
+            Vec::new()
+        };
+        anyhow::ensure!(
+            mode != ExportMode::Batch || !files.is_empty(),
+            "Select photos to export"
+        );
         let dialog = FileDialog::new();
         let Some(dest) = (match mode {
-            1 | 3 => dialog.pick_folder(),
-            2 => dialog.set_file_name("comparison.jpg").save_file(),
+            ExportMode::Batch | ExportMode::Pair => dialog.pick_folder(),
+            ExportMode::Sheet => dialog.set_file_name("comparison.jpg").save_file(),
             _ => dialog
                 .set_file_name(o.name(&input, self.index)?)
                 .save_file(),
@@ -410,16 +456,16 @@ impl App {
         self.cancel = Arc::default();
         let stop = self.cancel.clone();
         self.exporting = true;
-        self.batch = mode == 1;
+        self.batch = mode == ExportMode::Batch;
         self.status = "Exporting…".into();
         self.job(ctx, move |tx| {
             Event::Done((|| {
-                if mode == 3 {
+                if mode == ExportMode::Pair {
                     return export_pair(&input, &dest, &e, &pair);
                 }
-                if mode == 1 {
+                if mode == ExportMode::Batch {
                     let mut done = 0;
-                    for (i, file) in files.iter().enumerate() {
+                    for (i, (file, recipe)) in files.iter().enumerate() {
                         if stop.load(Ordering::Relaxed) {
                             break;
                         }
@@ -429,7 +475,7 @@ impl App {
                             files.len(),
                             file.display()
                         )));
-                        match export(file, &dest.join(o.name(file, i)?), &e, &o) {
+                        match recipe.save(file, &dest, i, studio) {
                             Ok(()) => done += 1,
                             Err(err) => {
                                 let _ =
@@ -439,14 +485,14 @@ impl App {
                     }
                     return Ok(format!("Saved {done} of {}", files.len()));
                 }
-                if mode == 2 {
+                if mode == ExportMode::Sheet {
                     let mut edit = e;
                     if edit.preset.is_none() {
                         edit.intensity = 100.
                     }
                     io::save(
                         &dest,
-                        sheet(io::open(&input)?.0, &styles, &edit, columns)?,
+                        sheet(io::open(&input)?.0, &builtins()?, &edit, columns)?,
                         o.quality,
                     )?
                 } else {
@@ -482,20 +528,40 @@ impl App {
     fn handle_drop(&mut self, ctx: &Context) {
         let dropped = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
         if !dropped.is_empty() {
-            let photos: Vec<_> = dropped
-                .into_iter()
-                .filter_map(|file| file.path)
-                .filter(|path| is_photo_file(path))
-                .collect();
-            if photos.is_empty() {
-                self.status = "Drop JPEG, PNG, WebP or TIFF files".into();
-            } else {
-                self.pending_drop = photos;
+            for path in dropped.into_iter().filter_map(|file| file.path) {
+                if path.is_dir() {
+                    match folder(&path) {
+                        Ok(files) => self.pending_drop.extend(files),
+                        Err(err) => self.status = err.to_string(),
+                    }
+                } else if is_photo_file(&path) {
+                    self.pending_drop.push(path);
+                } else {
+                    self.status = "Drop JPEG, PNG, WebP or TIFF files".into();
+                }
             }
         }
         if !self.loading && !self.pending_drop.is_empty() {
-            let files = std::mem::take(&mut self.pending_drop);
-            self.open_selection(ctx, files);
+            self.remember();
+            let mut indices = self
+                .files
+                .iter()
+                .cloned()
+                .enumerate()
+                .map(|(i, p)| (p, i))
+                .collect::<std::collections::HashMap<_, _>>();
+            let mut first = None;
+            for path in self.pending_drop.drain(..) {
+                let index = *indices.entry(path.clone()).or_insert_with(|| {
+                    self.files.push(path);
+                    self.files.len() - 1
+                });
+                self.checked.insert(index);
+                first.get_or_insert(index);
+            }
+            if let Some(i) = first {
+                self.load(ctx, i);
+            }
         }
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("photo_drop")));
@@ -504,7 +570,7 @@ impl App {
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "Drop photos to open",
+                "Drop photos or folders to add",
                 FontId::proportional(26.),
                 ACCENT,
             );
@@ -588,23 +654,28 @@ impl App {
             if key(Key::Escape) {
                 self.crop = false;
                 self.split = false;
+                if self.pending_export.take().is_some() {
+                    self.status.clear();
+                }
                 self.cancel.store(true, Ordering::Relaxed)
             }
             ui.menu_button("Settings", |ui| {
                 ui.checkbox(&mut self.grid, "Composition grid");
+                if ui
+                    .checkbox(&mut self.compression, "Instagram compression preview")
+                    .changed()
+                {
+                    self.invalidate();
+                }
                 if ui.checkbox(&mut self.clip, "Clipping overlay").changed() {
                     self.invalidate()
                 }
                 ui.add(Slider::new(&mut self.columns, 1..=12).text("Sheet columns"));
-                if ui.button("Contact sheet…").clicked()
-                    && let Err(e) = self.export(ctx, 2)
-                {
-                    self.status = e.to_string()
+                if ui.button("Contact sheet…").clicked() {
+                    self.request_export(ExportMode::Sheet);
                 }
-                if ui.button("Batch selected…").clicked()
-                    && let Err(e) = self.export(ctx, 1)
-                {
-                    self.status = e.to_string()
+                if ui.button("Batch selected…").clicked() {
+                    self.request_export(ExportMode::Batch);
                 }
             });
             if self.exporting && self.batch && ui.button("Stop batch").clicked() {
@@ -613,9 +684,7 @@ impl App {
             ui.add_space((ui.available_width() - 96.).max(0.));
             if ui
                 .add_enabled(
-                    !self.exporting
-                        && self.photo.is_some()
-                        && (!self.in_studio || self.face_crop.as_ref() == Some(&self.edit.crop)),
+                    !self.exporting && self.photo.is_some(),
                     Button::new(RichText::new("Export…").color(DARK).strong())
                         .fill(ACCENT)
                         .min_size(vec2(96., 28.)),
@@ -623,7 +692,7 @@ impl App {
                 .clicked()
                 || ctrl(Key::E)
             {
-                self.export(ctx, 0)?
+                self.request_export(ExportMode::Single)
             }
             Ok(())
         })
@@ -1012,7 +1081,9 @@ impl App {
                 ui.small("Set both dimensions to zero for long edge.");
             }
             ui.checkbox(&mut o.pad, "Fit with black padding");
-            ui.add(Slider::new(&mut o.quality, 1..=100).text("JPEG quality"));
+            if o.format == "jpg" {
+                ui.add(Slider::new(&mut o.quality, 1..=100).text("JPEG quality"));
+            }
             slider(ui, "Sharpen", &mut o.sharp, 0.0..=100.);
             ui.label("Filename · {name} and {n}");
             ui.text_edit_singleline(&mut o.template);
@@ -1164,6 +1235,9 @@ impl eframe::App for App {
         TopBottomPanel::bottom("status").show(ctx, |ui| {
             if !self.files.is_empty() {
                 ui.add_space(5.);
+                if self.files.len() > 1 {
+                    self.batch_controls(ui);
+                }
                 self.filmstrip(ui);
             }
             ui.horizontal_wrapped(|ui| {
@@ -1176,6 +1250,9 @@ impl eframe::App for App {
                     .on_hover_text(p.display().to_string());
                 }
                 ui.weak(&self.info);
+                if self.compression {
+                    ui.colored_label(ACCENT, "Simulated JPEG · preview only");
+                }
                 if self.busy || self.loading || self.exporting {
                     ui.spinner();
                 }
@@ -1271,6 +1348,20 @@ impl eframe::App for App {
         {
             self.dirty(ctx);
         }
+        if let Some(mode) = self.pending_export {
+            if self.export_ready() {
+                self.pending_export = None;
+                self.status.clear();
+                if let Err(err) = self.start_export(ctx, mode) {
+                    self.status = err.to_string();
+                }
+            } else if self.requested.is_some() || self.busy {
+                self.status = "Finishing preview…".into();
+            } else {
+                self.pending_export = None;
+                self.status = "Preview unavailable. Choose Fit and retry.".into();
+            }
+        }
         self.save_if_due(ctx);
     }
 }
@@ -1311,7 +1402,7 @@ mod tests {
             }
         };
         wait(&mut app);
-        assert_eq!(app.thumbs.len(), 18);
+        assert_eq!(app.thumbs.len(), 21);
         app.edit = Edit {
             preset: Some(app.lib[0].clone()),
             intensity: 73.,
@@ -1321,7 +1412,11 @@ mod tests {
         app.invalidate();
         app.edit.crop.ratio = 2;
         app.invalidate();
+        assert!(!app.export_ready());
+        app.request_export(ExportMode::Single);
+        assert_eq!(app.pending_export.take(), Some(ExportMode::Single));
         wait(&mut app);
+        assert!(app.export_ready());
         assert_eq!(app.after.as_ref().unwrap().size(), [90, 90]);
         let dest = dir.path().join("test.png");
         export(&file, &dest, &app.edit, &app.output)?;
@@ -1336,6 +1431,40 @@ mod tests {
                 .zip(result.iter())
                 .all(|(a, b)| (a - b).abs() < 0.001)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn drops_append_and_queue_while_loading() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for name in ["a.png", "b.png", "c.png"] {
+            image::RgbImage::new(8, 8).save(dir.path().join(name))?;
+        }
+        let ctx = Context::default();
+        let mut app = App::default();
+        let drop_path = |app: &mut App, p: PathBuf| {
+            ctx.input_mut(|i| {
+                i.raw.dropped_files.push(DroppedFile {
+                    path: Some(p),
+                    ..Default::default()
+                })
+            });
+            app.handle_drop(&ctx);
+        };
+        drop_path(&mut app, dir.path().join("a.png"));
+        assert!(app.loading);
+        app.edit.auto = 40.;
+        drop_path(&mut app, dir.path().join("b.png"));
+        drop_path(&mut app, dir.path().to_owned());
+        assert_eq!(app.files.len(), 1);
+        app.loading = false;
+        app.handle_drop(&ctx);
+        assert_eq!(app.files.len(), 3);
+        assert_eq!(app.index, 1);
+        assert_eq!(app.checked.len(), 3);
+        app.index = 0;
+        app.recall();
+        assert_eq!(app.edit.auto, 40.);
         Ok(())
     }
 }

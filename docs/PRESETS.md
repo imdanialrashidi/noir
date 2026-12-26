@@ -22,7 +22,10 @@ Select by ID in the CLI. These are original interpretations of photographic styl
 | Neon After Hours | neon-after-hours | Navy shade and magenta lights |
 | Minimal Luxury | minimal-luxury | Quiet beige tones and clear whites |
 | Natural Enhance | natural-enhance | Subtle tonal balance and detail |
+| Midnight Luxury | midnight-luxury | Cool shadows and warm skin for night portraits |
+| Golden California | golden-california | Honey highlights, turquoise skies and fine grain |
+| Flash Editorial | flash-editorial | Bright mids, deep blacks and crisp edges |
 
-[Full contact sheet](comparison.jpg) · [Pacific Northwest comparison](before-after.jpg)
+[Original 18 looks](comparison.jpg) · [Pacific Northwest comparison](before-after.jpg)
 
 The comparison pair uses a chart already exported with American 90s. The contact sheet starts with the ungraded fixture. Adaptive mode is off for both.

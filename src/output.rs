@@ -154,8 +154,13 @@ impl Output {
             Ok(out)
         } else {
             let [x, y, a, b] = self.framing.window(p.dimensions(), (w, h));
-            let view = ops::crop_imm(p, x, y, a, b);
-            Ok(ops::resize(&*view, w, h, ops::FilterType::Lanczos3))
+            Ok(crate::resample::resize(
+                p,
+                [x, y, a, b],
+                w,
+                h,
+                crate::resample::Filter::Lanczos3,
+            ))
         }
     }
 }
@@ -187,7 +192,13 @@ impl Framing {
     }
 }
 fn resize(p: &Photo, w: u32, h: u32) -> Photo {
-    ops::resize(p, w, h, ops::FilterType::Lanczos3)
+    crate::resample::resize(
+        p,
+        [0, 0, p.width(), p.height()],
+        w,
+        h,
+        crate::resample::Filter::Lanczos3,
+    )
 }
 fn center(p: Photo, r: f32) -> Photo {
     let (w, h) = p.dimensions();
@@ -256,6 +267,7 @@ impl Crop {
     }
 }
 pub fn export_pair(input: &Path, dir: &Path, e: &Edit, pair: &[Output; 2]) -> Result<String> {
+    e.validate()?;
     let paths = [
         dir.join(pair[0].name(input, 0)?),
         dir.join(pair[1].name(input, 0)?),
@@ -292,10 +304,26 @@ pub fn export(input: &Path, path: &Path, e: &Edit, o: &Output) -> Result<()> {
         "Archive requires PNG"
     );
     ensure!(!path.exists(), "Already exists: {}", path.display());
-    let (p, _) = open(input)?;
-    let stats = analyze(&p);
+    export_loaded(input, path, e, o, open(input)?.0)
+}
+
+pub fn export_loaded(input: &Path, path: &Path, e: &Edit, o: &Output, p: Photo) -> Result<()> {
+    o.validate()?;
+    e.validate()?;
+    ensure!(!path.exists(), "Already exists: {}", path.display());
+    let resolved = if e.adaptive || e.auto > 0. {
+        analyze(&p).resolve(e).0
+    } else {
+        e.clone()
+    };
+    let cropped = e.crop.apply(p);
+    let window = if o.width > 0 && !o.pad {
+        o.framing.window(cropped.dimensions(), (o.width, o.height))
+    } else {
+        [0, 0, cropped.width(), cropped.height()]
+    };
     let result = finish(
-        o.frame(engine::render(e.crop.apply(p), &stats.resolve(e).0))?,
+        o.frame(engine::render_window(cropped, &resolved, window))?,
         o,
     );
     let exif = if o.preserve_exif {

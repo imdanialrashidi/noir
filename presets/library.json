@@ -590,5 +590,86 @@
       "green_sat": 0,
       "vibrance": 5
     }
+  },
+  {
+    "version": 1,
+    "id": "midnight-luxury",
+    "name": "Midnight Luxury",
+    "category": "Editorial",
+    "description": "Cool charcoal shadows, warm skin and restrained highlights",
+    "scenes": "portrait night indoor lifestyle",
+    "intensity": 100,
+    "adaptive_limit": 0.55,
+    "settings": {
+      "contrast": 24,
+      "blacks": -22,
+      "highlights": -29,
+      "shadows": 7,
+      "saturation": -13,
+      "shadow_angle": 218,
+      "shadow_color": 24,
+      "light_angle": 36,
+      "light_color": 11,
+      "cinematic_skin": 65,
+      "subject_pop": 36,
+      "smart_sharpen": 28,
+      "film": 18,
+      "vignette": -22,
+      "blue_lum": -14
+    }
+  },
+  {
+    "version": 1,
+    "id": "golden-california",
+    "name": "Golden California",
+    "category": "Editorial",
+    "description": "Honey sunlight, soft highlights and turquoise blues",
+    "scenes": "outdoor sunset portrait lifestyle",
+    "intensity": 100,
+    "adaptive_limit": 0.55,
+    "settings": {
+      "exposure": 0.16,
+      "temperature": 24,
+      "highlights": -32,
+      "shadows": 23,
+      "contrast": 12,
+      "blue_hue": -27,
+      "green_hue": -20,
+      "green_sat": -18,
+      "light_angle": 44,
+      "light_color": 24,
+      "bloom": 24,
+      "halation": 14,
+      "film": 53,
+      "cinematic_skin": 48,
+      "adaptive_hdr": 18,
+      "vibrance": 15
+    }
+  },
+  {
+    "version": 1,
+    "id": "flash-editorial",
+    "name": "Flash Editorial",
+    "category": "Editorial",
+    "description": "Bright punchy mids, crisp detail and dense blacks",
+    "scenes": "portrait flash night street",
+    "intensity": 100,
+    "adaptive_limit": 0.55,
+    "settings": {
+      "exposure": 0.10,
+      "contrast": 31,
+      "blacks": -32,
+      "shadows": -12,
+      "whites": 6,
+      "highlights": -42,
+      "temperature": -6,
+      "vibrance": 22,
+      "clarity": 10,
+      "smart_sharpen": 48,
+      "cinematic_skin": 58,
+      "subject_pop": 36,
+      "vignette": -18,
+      "grain": 9
+    }
   }
 ]

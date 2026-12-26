@@ -9,6 +9,43 @@ pub(super) struct Strip {
 }
 
 impl App {
+    pub(super) fn batch_controls(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("{} selected", self.checked.len()));
+            if ui.small_button("All").clicked() {
+                self.checked = (0..self.files.len()).collect();
+                self.dirty(&ctx);
+            }
+            if ui.small_button("None").clicked() {
+                self.checked.clear();
+                self.dirty(&ctx);
+            }
+            let enabled = !self.loading && self.photo.is_some() && !self.checked.is_empty();
+            if ui
+                .add_enabled(enabled, Button::new("Apply edits to selected"))
+                .on_hover_text("Replace edits on checked photos, keeping their own crops")
+                .clicked()
+            {
+                self.sync_selected(&ctx, false);
+            }
+            if ui
+                .add_enabled(enabled, Button::new("Copy output settings"))
+                .on_hover_text("Copy export settings and Studio format, keeping Studio framing")
+                .clicked()
+            {
+                self.sync_selected(&ctx, true);
+            }
+            if ui
+                .add_enabled(enabled && !self.exporting, Button::new("Export selected…"))
+                .on_hover_text("Use each photo’s edits and current mode")
+                .clicked()
+            {
+                self.request_export(ExportMode::Batch);
+            }
+        });
+    }
+
     pub(super) fn filmstrip(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let mut next = None;
@@ -86,6 +123,11 @@ impl App {
                             ),
                             StrokeKind::Inside,
                         );
+                    }
+                    if self.has_edits(i) {
+                        let marker = tile.right_top() + vec2(-10., 10.);
+                        p.circle_filled(marker, 6., DARK);
+                        p.circle_filled(marker, 4., ACCENT);
                     }
                     let mut checked = self.checked.contains(&i);
                     let check =

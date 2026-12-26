@@ -2,7 +2,7 @@
 
 NOIR is a local Rust photo editor for Linux. It opens JPEG, PNG, WebP and supported TIFF images, analyzes color and tone, suggests three looks, and exports JPEG, 16-bit PNG or lossless WebP. The native app and headless CLI share the same CPU renderer. There are no accounts, network calls or automatic uploads.
 
-![All 18 presets applied to the synthetic test chart](docs/comparison.jpg)
+![The first 18 presets applied to the synthetic test chart](docs/comparison.jpg)
 
 ## Install on Linux
 
@@ -42,12 +42,18 @@ From the checkout use `cargo run --release -- gui` or `./target/release/noir gui
 
 ## Edit a photograph
 
-1. Drag one or more photos anywhere onto the window, or use Open or Folder. Dropping photos replaces the current filmstrip. Select a thumbnail in the bottom strip to navigate. Hover to see the filename. The checkboxes select photos for batch export.
+1. Drag one or more photos anywhere onto the window, or use Open or Folder. Drops append photos or the supported files directly inside dropped folders. An existing path is selected again without duplicating its tile. Open and Folder replace the list. An amber dot marks a photo with edits. Select a thumbnail in the bottom strip to navigate. Hover to see the filename. The checkboxes select photos for batch export.
 2. Hover over any built-in look for a Persian guide to the subject, lighting, effect and when to lower the intensity. Click the thumbnail or name to apply it and keep its guide visible in Develop. Search by name or scene, filter by category, star favorites or choose a scene tag. Suggestions use color and light heuristics. The Looks button hides or shows the panel.
 3. Adjust intensity and enable Adaptive to see input-specific changes. Auto enhance is separate. Use Enhance all or click individual estimates to apply them as manual corrections.
 4. Drag sliders or click numeric values to type. Double-click a slider track to zero it. Manual adjustments offset the active look. Negative grain or skin offsets can cancel a preset's contribution. Drag the picture to pan, scroll to zoom, or use Compare and drag the dividing line. Settings includes clipping and grid overlays.
 5. Under Crop and transform, use edge percentages to reframe, then select an aspect ratio. Export settings controls the final frame. Select Export and choose an unused filename. The filename extension selects the encoder. Source files are reopened for export, so keep them available and unchanged.
 6. Save edits stores the recipe and export settings as JSON. Restore applies that recipe to the current photo. Copy and Paste transfer edits within the app. Save current look records the resolved color settings as a reusable preset.
+
+On Linux the app uses X11 or XWayland when DISPLAY is set, because the current native Wayland backend does not deliver file drops. For native Wayland use `NOIR_NATIVE_WAYLAND=1 noir gui` and open photos with Open or Folder.
+
+### Portrait and film
+
+In Develop, expand **Portrait and film**. Subject pop and depth blur use soft face regions and fall back to the center of the image. Check off-center subjects and busy backgrounds. Cinematic skin adjusts warm colors, including similarly colored objects. Adaptive HDR balances local shadows and highlights in one exposure. Film adds grain and split tones. Smart sharpen favors edges while limiting sharpening of skin and shadows.
 
 ### Instagram Studio
 
@@ -63,7 +69,7 @@ Open the **Instagram Studio** tab next to Develop. The studio uses the photo as 
 
 Auto shifts the frame to include detected faces and fits the entire photo if they are too far apart. The local PICO detector works best with upright frontal faces. Check the preview for misses. Fill centers the crop. Drag the photo or scroll to zoom for manual positioning. Turn off Compare to drag the picture. Fit adds black borders where needed. Each format remembers its own framing.
 
-Phone preview and safe areas approximate the viewing context and stay out of the saved file. Export saves the selected format. **Export post + story** writes the last selected post format and the Story frame to a folder as separate sRGB JPEGs without EXIF. The initial post is 3:4. Reel cover has its own frame and uses the single Export button. No files are uploaded.
+Instagram compression preview simulates a JPEG quality 78 round trip on the preview only. Actual upload processing varies. Phone preview and safe areas approximate the viewing context and stay out of the saved file. Export saves the selected format. **Export post + story** writes the last selected post format and the Story frame to a folder as separate sRGB files without EXIF. New Studio settings default to lossless 16-bit PNG. Choose JPEG for smaller files. Existing saved Studio settings retain JPEG. The initial post is 3:4. Reel cover has its own frame and uses the single Export button. No files are uploaded.
 
 ### Resume work
 
@@ -86,7 +92,7 @@ NOIR autosaves photo paths, edits, output settings, Studio frames, the current s
 
 Maximum Quality keeps cropped dimensions. Archive defaults to 16-bit PNG. Instagram Portrait uses 1080 × 1350 with light output sharpening. Instagram Square and Profile Photo use 1080 × 1080. Profile Photo shows a circular guide. Story uses 1080 × 1920. Custom accepts both dimensions or a long-edge ceiling. Fixed frames may enlarge small sources. Choose center fill or fit with black padding. Export defaults to sRGB with metadata stripped. **Keep EXIF can disclose GPS coordinates and the original embedded thumbnail.**
 
-Use the checkboxes beside filenames and Settings → Batch selected. The current recipe applies to each checked file with fresh analysis. The output directory is chosen once. The template supports {name} and {n}. Existing paths fail individually. Stop batch takes effect between images. Settings → Contact sheet produces a labeled comparison.
+Check the desired photos in the filmstrip. **Apply edits to selected** replaces their color and detail settings with the active photo’s settings while preserving their own crops. **Copy output settings** copies Develop output settings and the Studio format, keeping each Studio layout. **Export selected** snapshots each checked photo’s own edits. In Studio it uses each photo’s selected Studio format and frame. In Develop it uses each photo’s export settings. An export requested during preview waits for the latest edit. Keep the originals available and unchanged. The output directory is chosen once. The template supports {name} and {n}. Existing paths fail individually. Stop batch takes effect between images. Settings → Contact sheet produces a labeled comparison.
 
 ## CLI
 
@@ -113,7 +119,7 @@ Use `--help` on any command. The global `--json` flag includes full histograms f
 
 - [Architecture](docs/ARCHITECTURE.md) covers the single Cargo package and worker lifecycle.
 - [Image pipeline](docs/IMAGE_PIPELINE.md) explains color management, slider ranges and preview behavior.
-- [Preset guide](docs/PRESETS.md) and [JSON schema guide](docs/PRESET_FORMAT.md) describe all 18 looks and custom files.
+- [Preset guide](docs/PRESETS.md) and [JSON schema guide](docs/PRESET_FORMAT.md) describe all 21 looks and custom files.
 - [Tests and benchmarks](docs/TESTING.md) cover reproducible validation and remaining risks.
 
 Use release builds for editing. A large image can require multiple full floating-point buffers. Close other memory-heavy applications for 50 MP files. Full-resolution inspection rerenders the source and depends on the GPU texture limit. Use Fit for faster edits. Image dimensions are limited to 32,000 per axis and 50 MP. RAW, HDR workflows and monitor soft proofing are outside this version. Some TIFF encodings and non-RGB profiles require external conversion. Untagged files are assumed sRGB. Noise, scene and skin estimates can be wrong. Check real skin and shadows at 100% before publishing.

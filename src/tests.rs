@@ -60,7 +60,7 @@ fn identity_and_alpha() {
 fn preset_variance() {
     let p = chart(88, 58);
     let list = builtins().unwrap();
-    assert_eq!(list.len(), 18);
+    assert_eq!(list.len(), 21);
     let mut results: Vec<Photo> = vec![];
     for preset in list {
         let e = Edit {
@@ -207,4 +207,155 @@ fn orientation() -> Result<()> {
 fn fixture() {
     let path = std::env::var_os("NOIR_FIXTURE").unwrap();
     io::save(std::path::Path::new(&path), chart(4000, 3000), 96).unwrap()
+}
+
+#[test]
+fn framing_does_not_bleed_hidden_colors() -> Result<()> {
+    let source = Photo::from_fn(4, 2, |x, _| {
+        if x % 2 == 0 {
+            Rgba([1., 0., 0., 1.])
+        } else {
+            Rgba([0., 0., 1., 0.])
+        }
+    });
+    for (width, height, long, pad) in [(1, 1, 0, false), (1, 1, 0, true), (0, 0, 1, false)] {
+        let out = Output {
+            width,
+            height,
+            long,
+            pad,
+            ..Default::default()
+        };
+        let framed = out.frame(source.clone())?;
+        let pixel = framed.get_pixel(0, 0);
+        assert!(
+            pixel[0] > 0.999 && pixel[2] < 0.001 && (pixel[3] - 0.5).abs() < 0.001,
+            "{pixel:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn parallel_filters_match_reference() {
+    use crate::resample::{Filter, resize};
+    use image::imageops::{self, FilterType};
+    let p = chart(113, 81);
+    for [x, y, w, h] in [
+        [0, 0, 113, 81],
+        [7, 5, 106, 76],
+        [112, 0, 1, 81],
+        [8, 80, 30, 1],
+    ] {
+        let view = imageops::crop_imm(&p, x, y, w, h);
+        for (dw, dh) in [(1, 1), (24, 38), (120, 97), (w, h)] {
+            for (method, reference) in [
+                (Filter::Triangle, FilterType::Triangle),
+                (Filter::Lanczos3, FilterType::Lanczos3),
+            ] {
+                let actual = resize(&p, [x, y, w, h], dw, dh, method);
+                let expected = imageops::resize(&*view, dw, dh, reference);
+                assert!(
+                    actual
+                        .iter()
+                        .zip(expected.iter())
+                        .all(|(a, b)| (a - b).abs() < 0.000002)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn portrait_controls_are_independent_and_bounded() -> Result<()> {
+    let mut p = chart(148, 95);
+    p.get_pixel_mut(17, 5)[3] = 0.3;
+    for key in [
+        "subject_pop",
+        "cinematic_skin",
+        "adaptive_hdr",
+        "film",
+        "depth_blur",
+        "smart_sharpen",
+    ] {
+        let e = edit(key, 100.);
+        e.validate()?;
+        assert!(edit(key, 101.).validate().is_err());
+        let result = render(p.clone(), &e);
+        assert!(result.iter().all(|v| (0.0..=1.).contains(v)), "{key}");
+        assert_eq!(result.get_pixel(17, 5)[3], 0.3);
+        assert!(
+            p.iter()
+                .zip(result.iter())
+                .any(|(a, b)| (a - b).abs() > 0.001),
+            "{key}"
+        );
+    }
+    let simulated = io::compression_preview(p.clone())?;
+    assert_eq!(simulated.dimensions(), p.dimensions());
+    assert!(
+        p.iter()
+            .zip(simulated.iter())
+            .any(|(a, b)| (a - b).abs() > 0.01)
+    );
+    Ok(())
+}
+
+#[test]
+fn windowed_export_matches_full_render() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("source.png");
+    io::save(&input, chart(235, 168), 96)?;
+    let source = io::open(&input)?.0;
+    for preset in builtins()?.into_iter().skip(18) {
+        let path = dir.path().join(format!("{}.png", preset.id));
+        let mut e = Edit {
+            preset: Some(preset),
+            intensity: 95.,
+            adaptive: true,
+            auto: 32.,
+            ..Default::default()
+        };
+        e.manual.insert("depth_blur".into(), 55.);
+        e.crop.turn = 1;
+        let mut o = Output::profile("instagram-tall")?;
+        o.width = 56;
+        o.height = 75;
+        o.sharp = 0.;
+        o.framing.zoom = 1.6;
+        o.framing.position = [1., 0.];
+        export(&input, &path, &e, &o)?;
+        let saved = image::open(&path)?;
+        assert_eq!(saved.color(), image::ColorType::Rgba16);
+        let reference = o.frame(render(
+            e.crop.apply(source.clone()),
+            &analysis::analyze(&source).resolve(&e).0,
+        ))?;
+        assert!(
+            saved
+                .into_rgba32f()
+                .iter()
+                .zip(reference.iter())
+                .all(|(a, b)| (a - b).abs() < 0.00002)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn fast_sharpen_matches_full_color_pipeline() {
+    // A hue angle without a grade color keeps the full grading path neutral.
+    let p = chart(127, 81);
+    for strength in [12., 100.] {
+        let mut e = edit("sharpen", strength);
+        let fast = render(p.clone(), &e);
+        e.manual.insert("shadow_angle".into(), 45.);
+        let reference = render(p.clone(), &e);
+        let max = fast
+            .iter()
+            .zip(reference.iter())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0., f32::max);
+        assert!(max < 1. / 65535., "max error {max}");
+    }
 }

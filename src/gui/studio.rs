@@ -24,6 +24,8 @@ pub(super) struct Studio {
     phone: bool,
     safe: bool,
     quality: u8,
+    #[serde(default)]
+    png: bool,
 }
 
 impl Default for Studio {
@@ -35,13 +37,23 @@ impl Default for Studio {
             phone: true,
             safe: true,
             quality: 96,
+            png: true,
         }
     }
 }
 
 impl Studio {
+    pub(super) fn copy_format(&mut self, other: &Self) {
+        self.selected = other.selected;
+        self.post = other.post;
+        self.png = other.png;
+        self.quality = other.quality;
+    }
     pub(super) fn validate(&self) -> Result<()> {
-        anyhow::ensure!(self.selected < 5 && self.post < 3, "Invalid studio profile");
+        anyhow::ensure!(
+            self.selected < 5 && self.post < 3 && (1..=100).contains(&self.quality),
+            "Invalid studio profile"
+        );
         for i in 0..5 {
             self.output(i, (1, 1), &[]).validate()?;
         }
@@ -52,6 +64,9 @@ impl Studio {
         let mut out = Output::profile(PROFILES[i].0).unwrap();
         out.template = format!("{{name}}-{}", out.profile);
         out.quality = self.quality;
+        if self.png {
+            out.format = "png".into();
+        }
         let layout = self.layouts[i];
         out.pad = layout.fit;
         if let Some(frame) = layout.manual {
@@ -102,6 +117,7 @@ impl App {
 
     pub(super) fn studio_controls(&mut self, ui: &mut Ui) -> Result<()> {
         let dims = self.preview_dims();
+        let ready = !self.exporting && self.photo.is_some();
         let studio = &mut self.studio;
         ui.heading("Format");
         ui.add_space(3.);
@@ -221,12 +237,23 @@ impl App {
             ui.checkbox(&mut studio.safe, "Safe area")
                 .on_hover_text("Approximate text and subject margins. Guides stay out of exports.");
         });
-        ui.add(Slider::new(&mut studio.quality, 1..=100).text("JPEG quality"));
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut studio.png, true, "PNG · 16-bit");
+            ui.selectable_value(&mut studio.png, false, "JPEG");
+        });
+        if !studio.png {
+            ui.add(Slider::new(&mut studio.quality, 1..=100).text("JPEG quality"));
+        }
         let post = ["3:4", "4:5", "1:1"][studio.post];
-        let ready = !self.exporting
-            && self.after.is_some()
-            && self.face_crop.as_ref() == Some(&self.edit.crop);
-        ui.small(format!("Post {post}  +  Story 9:16   ·   JPEG / sRGB"));
+        let format = if studio.png { "PNG" } else { "JPEG" };
+        ui.small(format!("Post {post}  +  Story 9:16   ·   {format} / sRGB"));
+        if ui
+            .checkbox(&mut self.compression, "Instagram compression preview")
+            .on_hover_text("Approximate JPEG at quality 78 on preview pixels only. Never saved.")
+            .changed()
+        {
+            self.invalidate();
+        }
         if ui
             .add_enabled(
                 ready,
@@ -234,7 +261,7 @@ impl App {
             )
             .clicked()
         {
-            self.export(ui.ctx(), 3)?
+            self.request_export(ExportMode::Pair)
         }
         Ok(())
     }
@@ -550,8 +577,8 @@ mod tests {
         let mut pair = Studio::default().pair((160, 80), &[]);
         pair[0].framing.position[0] = 0.;
         pair[1].framing.position[0] = 1.;
-        let post = dir.join("portrait-instagram-tall.jpg");
-        let story = dir.join("portrait-story.jpg");
+        let post = dir.join("portrait-instagram-tall.png");
+        let story = dir.join("portrait-story.png");
         export_pair(&input, dir, &Edit::default(), &pair)?;
         assert_eq!(image::image_dimensions(&post)?, (1080, 1440));
         assert_eq!(image::image_dimensions(&story)?, (1080, 1920));
@@ -561,6 +588,22 @@ mod tests {
         std::fs::remove_file(&post)?;
         assert!(export_pair(&input, dir, &Edit::default(), &pair).is_err());
         assert!(!post.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_jpeg_and_new_png_projects() -> Result<()> {
+        let studio = Studio::default();
+        assert_eq!(studio.current((10, 20), &[]).format, "png");
+        let mut old = serde_json::to_value(studio)?;
+        old.as_object_mut().unwrap().remove("png");
+        let restored: Studio = serde_json::from_value(old)?;
+        assert!(
+            restored
+                .pair((10, 20), &[])
+                .iter()
+                .all(|o| o.format == "jpg")
+        );
         Ok(())
     }
 }

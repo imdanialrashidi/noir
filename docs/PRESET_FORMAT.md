@@ -53,6 +53,7 @@ A custom preset contains one object. Run `noir preset export noir-signature --ou
 All header fields and settings are required. The unique ID accepts 1–99 ASCII letters, digits or hyphens. Scenes are whitespace-separated tags. Intensity is 0–150. adaptive_limit is the fraction removed from an adjustment when a matching condition is detected, between 0 and 1. Settings are sparse numeric keys. Missing adjustments are zero. Unknown keys and out-of-range values are rejected.
 
 - **Light** — `exposure`, `contrast`, `brightness`, `highlights`, `shadows`, `whites`, `blacks`, `gamma`, `black_point`, `white_point`
+- **Portrait and film** — `subject_pop`, `cinematic_skin`, `adaptive_hdr`, `depth_blur`, `smart_sharpen`, `film` (0–100)
 - **Color** — `temperature`, `tint`, `saturation`, `vibrance`
 - **Tone curve** — `master_low`, `master_mid`, `master_high`, `red_low`, `red_mid`, `red_high`, `green_low`, `green_mid`, `green_high`, `blue_low`, `blue_mid`, `blue_high`
 - **Color mixer** — `red_hue`, `red_sat`, `red_lum`, `orange_hue`, `orange_sat`, `orange_lum`, `yellow_hue`, `yellow_sat`, `yellow_lum`, `green_hue`, `green_sat`, `green_lum`, `aqua_hue`, `aqua_sat`, `aqua_lum`, `blue_hue`, `blue_sat`, `blue_lum`, `purple_hue`, `purple_sat`, `purple_lum`, `magenta_hue`, `magenta_sat`, `magenta_lum`
